@@ -33,7 +33,7 @@ export async function sync(user: string, local: () => Item[], apply: (incoming: 
 export function Account({ email, status }: { email?: string; status: string }) {
   const [mail, setMail] = useState(''), [pass, setPass] = useState(''), [msg, setMsg] = useState('')
   if (!db) return <p>Sync is not set up yet. Add your Supabase values to src/config.ts.</p>
-  if (email) return <><p>Signed in as {email}</p><p role="status">{status}</p><button onClick={() => db!.auth.signOut()}>Sign out</button></>
+  if (email) return <><p>Signed in as {email}</p><p role="status">{status}</p><button onClick={() => { const done = () => { Object.keys(localStorage).filter(k => k.startsWith('sb-')).forEach(k => localStorage.removeItem(k)); location.reload() }; setTimeout(done, 3000); db!.auth.signOut({ scope: 'local' }).finally(done) }}>Sign out</button></>
   const go = async (create: boolean) => {
     if (!mail || pass.length < 8) return setMsg('Enter your email and a password of at least 8 characters.')
     setMsg('Please wait…')
