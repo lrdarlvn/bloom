@@ -18,7 +18,7 @@ function shrink(file: File) {
 
 function Row({ i, store, edit }: { i: Item; store: Store; edit?: () => void }) {
   const [sure, setSure] = useState(false)
-  const details = Object.entries(i).filter(([k, v]) => v && !['id', 'kind', 'title', 'date', 'photo', 'done', 'important'].includes(k) && v !== titleOf(i))
+  const details = Object.entries(i).filter(([k, v]) => v && !['id', 'kind', 'updated', 'title', 'date', 'photo', 'done', 'important'].includes(k) && v !== titleOf(i))
   return <li className={i.done ? 'done' : ''}>
     {CHECK.includes(i.kind) && <input type="checkbox" aria-label={'Done: ' + titleOf(i)} checked={!!i.done} onChange={e => store.put({ ...i, done: e.target.checked ? '1' : '' })} />}
     <div><strong>{i.important ? '★ ' : ''}{titleOf(i)}</strong> <small>{i.date}</small>

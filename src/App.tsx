@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { load, save } from './db'
+import { Account, db, sync } from './sync'
 import { Calendar, Field, Item, Section, Store, today } from './views'
 
 const title: Field = ['title', 'Title']
@@ -31,18 +32,50 @@ export default function App() {
   const [items, setItems] = useState<Item[] | null>(null), [error, setError] = useState('')
   const [hash, setHash] = useState(location.hash.slice(1))
   const [tab, setTab] = useState(0)
-  const latest = useRef<Item[]>([])
-  useEffect(() => { load('simple').then(d => { latest.current = d.json ? JSON.parse(d.json) : []; setItems(latest.current) }).catch(() => setError('Could not open storage. Turn off private browsing and reload.'))
+  const latest = useRef<Item[]>([]), owner = useRef('')
+  const [user, setUser] = useState<{ id: string; email?: string }>(), [status, setStatus] = useState('')
+  const busy = useRef(false), again = useRef(false), timer = useRef(0)
+  useEffect(() => { load('simple').then(d => { latest.current = d.json ? JSON.parse(d.json) : []; owner.current = d.owner || ''; setItems(latest.current) }).catch(() => setError('Could not open storage. Turn off private browsing and reload.'))
     const f = () => { setHash(location.hash.slice(1)); setTab(0); scrollTo(0, 0) }
     addEventListener('hashchange', f); return () => removeEventListener('hashchange', f) }, [])
+  const persist = (next: Item[]) => { latest.current = next; setItems(next)
+    save('simple', { json: JSON.stringify(next), owner: owner.current }).then(() => setError('')).catch(() => setError('Your last change was not saved. Free some storage and try again.')) }
+  const run = async () => {
+    if (!user) return
+    if (busy.current) { again.current = true; return }
+    busy.current = true; setStatus('Syncing…')
+    try {
+      do { again.current = false
+        await sync(user.id, () => latest.current, incoming => {
+          const map = new Map(latest.current.map(i => [i.id, i]))
+          incoming.forEach(i => { if (Number(i.updated || 0) >= Number(map.get(i.id)?.updated || 0)) map.set(i.id, i) })
+          persist([...map.values()]) })
+      } while (again.current)
+      setStatus('Synced at ' + new Date().toLocaleTimeString())
+    } catch { setStatus('Not synced yet. Your entries are safe on this device and will be sent later.') }
+    busy.current = false
+  }
+  const runRef = useRef(run); runRef.current = run
+  useEffect(() => {
+    const sub = db?.auth.onAuthStateChange((_e, session) => setUser(u => u?.id === session?.user.id ? u : session?.user))
+    const again = () => { runRef.current() }
+    addEventListener('focus', again); addEventListener('online', again)
+    return () => { sub?.data.subscription.unsubscribe(); removeEventListener('focus', again); removeEventListener('online', again) }
+  }, [])
+  const ready = items !== null
+  useEffect(() => {
+    if (!ready || !user) return
+    // A different account on this device must not receive the previous person's entries
+    if (owner.current !== user.id) { const other = owner.current !== ''; owner.current = user.id; persist(other ? [] : latest.current) }
+    runRef.current()
+  }, [ready, user?.id])
   if (!items) return <p role="status">{error || 'Opening Bloom…'}</p>
 
-  const commit = (next: Item[]) => { latest.current = next; setItems(next)
-    save('simple', { json: JSON.stringify(next) }).then(() => setError('')).catch(() => setError('Your last change was not saved. Free some storage and try again.')) }
+  const commit = (next: Item[]) => { persist(next); clearTimeout(timer.current); timer.current = window.setTimeout(() => runRef.current(), 1000) }
   const store: Store = { items,
-    put: i => commit([...latest.current.filter(x => x.id !== i.id), i]),
-    remove: id => commit(latest.current.filter(x => x.id !== id)) }
-  const page = groups[hash] ? hash : hash === 'Calendar' ? 'Calendar' : 'Home'
+    put: i => commit([...latest.current.filter(x => x.id !== i.id), { ...i, updated: String(Date.now()) }]),
+    remove: id => commit(latest.current.map(x => x.id === id ? { id, kind: 'deleted', date: '', updated: String(Date.now()) } : x)) }
+  const page = groups[hash] ? hash : hash === 'Calendar' || hash === 'Account' ? hash : 'Home'
   const of = (kind: string) => items.filter(i => i.kind === kind)
   const now = today(), todays = (kind: string) => of(kind).filter(i => i.date === now)
   const cups = todays('matcha').length
@@ -58,7 +91,7 @@ export default function App() {
   }
 
   return <>
-    <nav>{['Home', 'Calendar', ...Object.keys(groups)].map(n => <a key={n} href={'#' + n} aria-current={page === n ? 'page' : undefined}>{n}</a>)}</nav>
+    <nav>{['Home', 'Calendar', ...Object.keys(groups), 'Account'].map(n => <a key={n} href={'#' + n} aria-current={page === n ? 'page' : undefined}>{n}</a>)}</nav>
     <main><h1>{page === 'Home' ? 'Bloom' : page}</h1>
       {error && <p role="alert">{error}</p>}
       {page === 'Home' && <>
@@ -68,6 +101,7 @@ export default function App() {
           <button className="card" onClick={() => store.put({ id: crypto.randomUUID(), kind: 'matcha', date: now, title: 'Matcha' })}><Cup n={cups} /><b>{cups} matcha today</b><small>Tap to add one</small></button>
           <button className="card" onClick={() => store.put({ id: crypto.randomUUID(), kind: 'water', date: now, title: 'Water', glasses: '1' })}><b>{sum(todays('water'), 'glasses')} glasses of water</b><small>Tap to add one</small></button>
         </div></>}
+      {page === 'Account' && <Account email={user?.email} status={status} />}
       {page === 'Calendar' && <Calendar kinds={['event', 'exam', 'acadtodo']} addKind="event" fields={event} store={store} />}
       {t && <>
         <div className="tabs">{groups[page].length > 1 && groups[page].map(([name], i) => <button key={name} aria-pressed={i === tab} onClick={() => setTab(i)}>{name}</button>)}</div>
